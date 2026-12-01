@@ -122,6 +122,11 @@ float4 paint_static_corners(float4 color, KittyTextures t, float2 pixel, float s
     float fill = dot(corners.coverage, float4(0.25));
     if (fill >= 1.0 && !any(corners.insets > 0.0)) return color;
     if (distance(color.rgb, highlight) >= 0.035) return color;
+    // The highlight may share its color with inactive titles. The tab fill
+    // spans the whole row, so only touch pixels whose edge scanline at the
+    // same x is fill too; inactive text there sits on plain background.
+    float3 edge = t.backbuffer.Sample(float2(t.pos.x, sample_y)).rgb;
+    if (coverage_of(edge, background, highlight) < 0.5) return color;
 
     // Shift the native fill's edge along the top scanline. Each bilinear
     // sample supplies the horizontal coverage for one vertical subsample.
