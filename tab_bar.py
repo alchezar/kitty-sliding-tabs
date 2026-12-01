@@ -41,7 +41,7 @@ def draw_tab(
 # original methods through them instead of wrapping its own patches.
 native_layout = cast(Callable[[TabBar], None],
                      getattr(TabBar.layout, '_native_layout', TabBar.layout))
-setattr(draw_tab, '_equal_margins', True)
+vars(draw_tab)['_equal_margins'] = True
 
 
 def layout(self: TabBar) -> None:
@@ -59,7 +59,7 @@ def layout(self: TabBar) -> None:
     set_tab_bar_render_data(self.os_window_id, self.screen, *geometry[:4])
 
 
-setattr(layout, '_native_layout', native_layout)
+vars(layout)['_native_layout'] = native_layout
 TabBar.layout = layout
 
 
@@ -98,7 +98,7 @@ def slide_marker_color(value: int, signature: int) -> int:
 native_update_horizontal = cast(
     Callable[[TabBar, Sequence[TabBarData]], bool],
     getattr(TabBar.update_horizontal, '_native_update_horizontal', TabBar.update_horizontal))
-setattr(draw_tab, '_slide_lite', True)
+vars(draw_tab)['_slide_lite'] = True
 
 
 def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
@@ -111,7 +111,7 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     extent = next((item.x for item in self.tab_extents
                    if active is not None and item.tab_id == active.tab_id), None)
     if active is None or extent is None:
-        setattr(self, '_tab_slide', None)
+        vars(self)['_tab_slide'] = None
         return changed
 
     screen = self.screen
@@ -131,7 +131,7 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     animating = slide.source != slide.target and now - slide.started < SLIDE_SECONDS
     if not animating:
         slide = slide._replace(source=target)
-    setattr(self, '_tab_slide', slide)
+    vars(self)['_tab_slide'] = slide
 
     # Publish the bounds even when the highlight is at rest, so the shader
     # draws the rounded shape from coordinates instead of guessing the tab
@@ -144,7 +144,7 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     values = (*slide.bounds(now), *target, g.left, cell_height, cell_width)
     if slot <= after_tabs or not all(line[x] in (' ', '\x00') for x in range(slot, screen.columns)) or \
             any(value < 0 or value >= 8192 for value in values):
-        setattr(self, '_tab_slide', slide._replace(source=target))
+        vars(self)['_tab_slide'] = slide._replace(source=target)
         return changed
 
     cursor = screen.cursor
@@ -157,15 +157,15 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
 
     if animating and not getattr(self, '_tab_slide_timer', None):
         def next_frame(_timer_id: int | None) -> None:
-            setattr(self, '_tab_slide_timer', None)
+            vars(self)['_tab_slide_timer'] = None
             manager = get_boss().os_window_map.get(self.os_window_id)
             if manager is not None and not manager.tab_bar_hidden and manager.tab_bar_should_be_visible:
                 manager.update_tab_bar_data()
                 mark_tab_bar_dirty(self.os_window_id, True)
 
-        setattr(self, '_tab_slide_timer', add_timer(next_frame, 0.010, False))
+        vars(self)['_tab_slide_timer'] = add_timer(next_frame, 0.010, False)
     return changed
 
 
-setattr(update_horizontal, '_native_update_horizontal', native_update_horizontal)
+vars(update_horizontal)['_native_update_horizontal'] = native_update_horizontal
 TabBar.update_horizontal = update_horizontal
