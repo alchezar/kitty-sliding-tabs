@@ -3,7 +3,6 @@
 import re
 import time
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import NamedTuple, cast
 
 from kitty.fast_data_types import (
@@ -108,46 +107,43 @@ MAX_TITLE_COLORS = 15
 # The index color of a title template, as in {fmt.fg._9399b2}{index}.
 INDEX_COLOR = re.compile(r"\{fmt\.fg\._([0-9a-fA-F]{6})\}\s*\{index\}")
 
-# The editor color theme the right-click menu takes its colors from: any text
-# file of name = "#RRGGBB" pairs, such as a Neovim Lua palette. It is read each
-# time the menu opens.
-EDITOR_THEME = "~/.config/nvim/lua/config/theme_colors.lua"
-THEME_COLOR = re.compile(r"\b(\w+)[\"']?\s*[=:]\s*[\"']#([0-9a-fA-F]{6})[\"']")
-# Colors offered by the menu, as (menu letter, label, names to look up in the
-# editor theme, kitty color table index to use when the theme has none of
-# them). Orange and purple have no counterpart among the ANSI colors and are
-# left out then. A colored tab shows its title in the color while inactive and
-# the color as its highlight while active.
+# Colors offered by the right-click menu, as (menu letter, label, index in
+# kitty's color table). The ANSI colors cover red, yellow, green, cyan, blue
+# and magenta; orange and purple come from the 256-color palette, whose
+# entries kitty.conf can redefine like any other (color208, color104). A
+# colored tab shows its title in the color while inactive and the color as its
+# highlight while active.
 TAB_COLORS = (
-    ("r", "Red", ("red",), 1),
-    ("o", "Orange", ("orange",), None),
-    ("y", "Yellow", ("yellow",), 3),
-    ("g", "Green", ("green",), 2),
-    ("c", "Cyan", ("cyan",), 6),
-    ("b", "Blue", ("blue",), 4),
-    ("p", "Purple", ("purple",), None),
-    ("m", "Magenta", ("magenta", "pink"), 5),
+    ("r", "Red", 1),
+    ("o", "Orange", 208),
+    ("y", "Yellow", 11),
+    ("g", "Green", 2),
+    ("c", "Cyan", 6),
+    ("b", "Blue", 4),
+    ("p", "Purple", 104),
+    ("m", "Magenta", 5),
 )
+
+
+def palette_color(index: int) -> int:
+    """Return color table entry index as 0xRRGGBB, as kitty would draw it."""
+    color = get_options().color_table[index]
+    if color <= 0xFFFFFF:
+        return color
+    # kitty marks 256-color entries kitty.conf leaves alone with 0xFFFFFFFF
+    # and draws the xterm defaults for them: a 6x6x6 cube, then a gray ramp.
+    if index >= 232:
+        return 0x010101 * (8 + 10 * (index - 232))
+    levels = (0, 95, 135, 175, 215, 255)
+    cube = index - 16
+    return (levels[cube // 36] << 16) | (levels[cube // 6 % 6] << 8) | levels[cube % 6]
 
 
 def menu_colors() -> list[tuple[str, str, int]]:
     """Return (menu letter, label, 0xRRGGBB) for each color the menu offers."""
-    try:
-        text = Path(EDITOR_THEME).expanduser().read_text()
-    except (OSError, UnicodeDecodeError):
-        text = ""
-    theme: dict[str, int] = {}
-    for name, rgb in cast(list[tuple[str, str]], THEME_COLOR.findall(text)):
-        _ = theme.setdefault(name.lower(), int(rgb, 16))
-    table = get_options().color_table
-    colors: list[tuple[str, str, int]] = []
-    for letter, label, names, ansi in TAB_COLORS:
-        rgb = next((theme[name] for name in names if name in theme), None)
-        if rgb is None and ansi is not None:
-            rgb = table[ansi]
-        if rgb is not None:
-            colors.append((letter, label, rgb))
-    return colors
+    return [
+        (letter, label, palette_color(index)) for letter, label, index in TAB_COLORS
+    ]
 
 
 def index_color(template: str | None, title: int) -> int:
