@@ -59,15 +59,25 @@ CornerSamples sample_corners(float row_y, float row_height) {
     return { radius * pow(u, float4(2.14)), step(float4(0.0), distance_from_edge) };
 }
 
+// Composite a layer with straight-alpha color `top` and coverage `top_a` over
+// a straight-alpha layer. Returns straight alpha, as the pipeline expects.
+float4 over(float3 top, float top_a, float3 bottom, float bottom_a) {
+    float a = top_a + bottom_a * (1.0 - top_a);
+    float3 premultiplied = top * top_a + bottom * bottom_a * (1.0 - top_a);
+    return float4(premultiplied / max(a, 0.00001), a);
+}
+
+// background_alpha is the alpha of the translucent default background
+// (background_opacity); the active tab fill is opaque.
 float4 paint_slide(float4 color, float x, CornerSamples corners, float3 background,
-                   float3 highlight, float2 visible, float2 target) {
+                   float background_alpha, float3 highlight, float2 visible, float2 target) {
     bool under_target = x >= target.x && x < target.y;
     float distance_to_side = min(x - visible.x, visible.y - x);
     if (!under_target && distance_to_side < 0.0) return color;
 
     float4 coverage = corners.coverage * saturate(distance_to_side - corners.insets + 0.5);
     float fill = dot(coverage, float4(0.25));
-    float3 new_background = lerp(background, highlight, fill);
+    float4 new_background = over(highlight, fill, background, background_alpha);
 
     // Recover text coverage from the title and index colors and composite it
     // in place over the moving fill. The labels never translate.
@@ -84,7 +94,10 @@ float4 paint_slide(float4 color, float x, CornerSamples corners, float3 backgrou
                 < distance(color.rgb, lerp(original_background, old_title, title_alpha));
     float3 title = lerp(inactive_title, active_title, fill);
     float3 index = lerp(inactive_number, active_number, fill);
-    return float4(lerp(new_background, number ? index : title, number ? number_alpha : title_alpha), color.a);
+    // kitty composites text premultiplied over the translucent background, so
+    // the straight-alpha blend weight is coverage / alpha: scale it back.
+    float text_coverage = (number ? number_alpha : title_alpha) * color.a;
+    return over(number ? index : title, text_coverage, new_background.rgb, new_background.a);
 }
 
 
@@ -100,8 +113,12 @@ float static_corner_coverage(KittyTextures t, float2 pixel, float sample_y, floa
                coverage_of(right, background, highlight) * right_edge);
 }
 
+// Fallback used only when the Python side cannot publish the tab bounds
+// (crowded bar, unexpected geometry). It infers the tab edges from the edge
+// scanline, so glyphs that reach that scanline can still nick the fill.
 float4 paint_static_corners(float4 color, KittyTextures t, float2 pixel, float sample_y,
-                            CornerSamples corners, float3 background, float3 highlight) {
+                            CornerSamples corners, float3 background, float background_alpha,
+                            float3 highlight) {
     float fill = dot(corners.coverage, float4(0.25));
     if (fill >= 1.0 && !any(corners.insets > 0.0)) return color;
     if (distance(color.rgb, highlight) >= 0.035) return color;
@@ -121,13 +138,16 @@ float4 paint_static_corners(float4 color, KittyTextures t, float2 pixel, float s
             fill *= 0.25;
         }
     }
-    return float4(lerp(background, color.rgb, fill), color.a);
+    return over(color.rgb, fill * color.a, background, background_alpha);
 }
 
 public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomShaderData d) {
     float2 pixel = 1.0 / float2(d.viewport_size_pixels);
-    float bottom = d.central_area.y + d.central_area.w;
-    float top = 1.0 - MARGIN_PX * pixel.y;
+    // The tab bar sits either above the central area (tab_bar_edge top) or
+    // below it (tab_bar_edge bottom), MARGIN_PX away from that window edge.
+    bool at_bottom = d.central_area.y > 0.5 * pixel.y;
+    float bottom = at_bottom ? MARGIN_PX * pixel.y : d.central_area.y + d.central_area.w;
+    float top = at_bottom ? d.central_area.y : 1.0 - MARGIN_PX * pixel.y;
     if (t.pos.y < bottom || t.pos.y >= top) return color;
 
     float row_height = round((top - bottom) / pixel.y);
@@ -136,8 +156,12 @@ public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomSh
     float sample_y = (top + bottom) * 0.5;
     float x = t.pos.x / pixel.x;
     float3 background = d.background.rgb;
+    // The outer margin between the bar and the window edge is plain
+    // background, so its alpha is the effective background_opacity.
+    float margin_y = at_bottom ? 0.5 * MARGIN_PX * pixel.y : 1.0 - 0.5 * MARGIN_PX * pixel.y;
+    float background_alpha = clamp(t.backbuffer.Sample(float2(0.5, margin_y)).a, 0.0, 1.0);
     if (x < MARGIN_PX || x >= float(d.viewport_size_pixels.x) - MARGIN_PX)
-        return float4(background, color.a);
+        return float4(background, background_alpha);
 
     CornerSamples corners = sample_corners((top - t.pos.y) / pixel.y, row_height);
     float3 highlight = linear_rgb(ACTIVE_BACKGROUND);
@@ -157,9 +181,10 @@ public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomSh
         if (right <= left || target_left < int(MARGIN_PX) || target_right <= target_left
             || float(right) > start || float(target_right) > start) continue;
         if (x >= start && x < start + 4.0 * cell_width)
-            return float4(background, color.a);
-        return paint_slide(color, x, corners, background, highlight,
+            return float4(background, background_alpha);
+        return paint_slide(color, x, corners, background, background_alpha, highlight,
                            float2(float(left), float(right)), float2(float(target_left), float(target_right)));
     }
-    return paint_static_corners(color, t, pixel, top - 0.5 * pixel.y, corners, background, highlight);
+    return paint_static_corners(color, t, pixel, top - 0.5 * pixel.y, corners, background,
+                                background_alpha, highlight);
 }

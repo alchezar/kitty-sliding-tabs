@@ -101,10 +101,12 @@ def update_horizontal(self, data):
 
     screen = self.screen
     g = self.window_geometry
-    _, _, viewport_width, _, cell_width, cell_height = viewport_for_window(self.os_window_id)
-    # Match the Retina geometry decoded in the shader. Fall back to the
-    # normal instantaneous highlight if this grid cannot be encoded safely.
-    if (g.left, g.top) != (12, 12) or cell_width != (2 * CELL_RATIO[0] * cell_height + CELL_RATIO[1]) // (2 * CELL_RATIO[1]) or \
+    _, _, viewport_width, viewport_height, cell_width, cell_height = viewport_for_window(self.os_window_id)
+    # Match the Retina geometry decoded in the shader: a 12 px left margin and
+    # a 12 px gap to the window edge the bar sits on (top or bottom). Fall back
+    # to the normal instantaneous highlight if this grid cannot be encoded safely.
+    expected_width = (2 * CELL_RATIO[0] * cell_height + CELL_RATIO[1]) // (2 * CELL_RATIO[1])
+    if g.left != 12 or 12 not in (g.top, viewport_height - g.bottom) or cell_width != expected_width or \
             screen.columns != (viewport_width - 24) // cell_width:
         self._tab_slide = None
         return changed
@@ -119,11 +121,14 @@ def update_horizontal(self, data):
     else:
         slide = old._replace(target=target)
 
+    animating = slide.source != slide.target and now - slide.started < SLIDE_SECONDS
+    if not animating:
+        slide = slide._replace(source=target)
     self._tab_slide = slide
-    if slide.source == slide.target or now - slide.started >= SLIDE_SECONDS:
-        self._tab_slide = slide._replace(source=target)
-        return changed
 
+    # Publish the bounds even when the highlight is at rest, so the shader
+    # draws the rounded shape from coordinates instead of guessing the tab
+    # edges from pixels (tall glyphs such as '/' reach the edge scanline).
     line = screen.line(0)
     after_tabs = max(item.x.end for item in self.tab_extents)
     slot = next((start for offset in SLIDE_SLOTS
@@ -142,7 +147,7 @@ def update_horizontal(self, data):
         screen.draw(' ')
     cursor.x, cursor.bg = previous_x, previous_bg
 
-    if not getattr(self, '_tab_slide_timer', None):
+    if animating and not getattr(self, '_tab_slide_timer', None):
         def next_frame(_timer_id):
             self._tab_slide_timer = None
             manager = get_boss().os_window_map.get(self.os_window_id)
