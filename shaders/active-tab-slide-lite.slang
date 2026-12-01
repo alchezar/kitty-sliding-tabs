@@ -25,14 +25,15 @@ static const float3 INACTIVE_INDEX = float3(147, 153, 178);
 // The record refers to them by position counted from 1; 0 means the theme
 // colors above. A colored tab has its title in the color while inactive and
 // the color as its highlight while active.
-static const int TAB_COLOR_COUNT = 7;
+static const int TAB_COLOR_COUNT = 8;
 static const float3 TAB_COLORS[TAB_COLOR_COUNT] = {
     float3(243, 139, 168),  // Red
     float3(250, 179, 135),  // Orange
     float3(249, 226, 175),  // Yellow
     float3(166, 227, 161),  // Green
-    float3(148, 226, 213),  // Teal
+    float3(137, 220, 235),  // Cyan
     float3(137, 180, 250),  // Blue
+    float3(180, 190, 254),  // Purple
     float3(245, 194, 231),  // Pink
 };
 

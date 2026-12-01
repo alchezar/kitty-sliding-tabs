@@ -107,9 +107,10 @@ TAB_COLORS = (
     ("o", "Orange", 0xFAB387),
     ("y", "Yellow", 0xF9E2AF),
     ("g", "Green", 0xA6E3A1),
-    ("t", "Teal", 0x94E2D5),
+    ("c", "Cyan", 0x89DCEB),
     ("b", "Blue", 0x89B4FA),
-    ("p", "Pink", 0xF5C2E7),
+    ("p", "Purple", 0xB4BEFE),
+    ("k", "Pink", 0xF5C2E7),
 )
 
 
