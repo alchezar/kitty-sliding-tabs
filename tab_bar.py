@@ -53,6 +53,9 @@ TabBar.layout = layout
 
 
 SLIDE_SECONDS = 0.180
+# Cell width:height of the font in use (Iosevka Chill Nerd 17.5pt, cell_height -16.4px on Retina).
+# Must match CELL_RATIO in shaders/active-tab-slide-lite.slang.
+CELL_RATIO = (18, 37)
 # The shader reads four blank cells near the right edge.
 SLIDE_SLOTS = (0, 32, 48, 64)
 SLIDE_SIGNATURE = (1, 2, 3, 2)
@@ -101,7 +104,7 @@ def update_horizontal(self, data):
     _, _, viewport_width, _, cell_width, cell_height = viewport_for_window(self.os_window_id)
     # Match the Retina geometry decoded in the shader. Fall back to the
     # normal instantaneous highlight if this grid cannot be encoded safely.
-    if (g.left, g.top) != (12, 12) or cell_width != (24 * cell_height + 52) // 53 or \
+    if (g.left, g.top) != (12, 12) or cell_width != (2 * CELL_RATIO[0] * cell_height + CELL_RATIO[1]) // (2 * CELL_RATIO[1]) or \
             screen.columns != (viewport_width - 24) // cell_width:
         self._tab_slide = None
         return changed

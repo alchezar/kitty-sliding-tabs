@@ -7,6 +7,8 @@ static const float CORNER_RADIUS = 24.8;
 // Center the outline on the first and last tab pixels for vertical antialiasing.
 static const float HIGHLIGHT_Y_INSET_PX = 0.5;
 static const float MARGIN_PX = 12.0;
+// Cell width:height of the font in use. Must match CELL_RATIO in tab_bar.py.
+static const float CELL_RATIO = 18.0 / 37.0;
 static const int MARKER_OFFSETS[4] = { 0, 32, 48, 64 };
 
 // Match these sRGB values (0–255) to sliding-tabs.conf.
@@ -129,7 +131,7 @@ public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomSh
     if (t.pos.y < bottom || t.pos.y >= top) return color;
 
     float row_height = round((top - bottom) / pixel.y);
-    float cell_width = max(1.0, ceil(row_height * (24.0 / 53.0)));
+    float cell_width = max(1.0, floor(row_height * CELL_RATIO + 0.5));
     int columns = int(floor((float(d.viewport_size_pixels.x) - 2.0 * MARGIN_PX) / cell_width));
     float sample_y = (top + bottom) * 0.5;
     float x = t.pos.x / pixel.x;
