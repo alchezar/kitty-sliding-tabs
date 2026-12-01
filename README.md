@@ -54,7 +54,7 @@ Set `tab_bar_background` and `inactive_tab_background` to your terminal’s `bac
 
 Right-click a tab and pick a color, by click or by its letter. A colored tab shows its title in that color while inactive and uses it as the highlight while active. Default brings back the colors from `sliding-tabs.conf`, Enter keeps the current color and Escape closes the menu without a change. The color lasts until the tab is closed.
 
-The colors come from your editor theme: `EDITOR_THEME` in `tab_bar.py` points to a file of `name = "#RRGGBB"` pairs, a Neovim Lua palette by default, and the menu looks up `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple` and `pink` in it. The file is read each time the menu opens. Names it lacks fall back to Kitty’s ANSI colors (`purple` to magenta), and orange and pink are left out then. Edit `TAB_COLORS` in `tab_bar.py` to change the list.
+The colors come from your editor theme: `EDITOR_THEME` in `tab_bar.py` points to a file of `name = "#RRGGBB"` pairs, a Neovim Lua palette by default, and the menu looks up `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple` and `magenta` (or `pink`) in it. The file is read each time the menu opens. Names it lacks fall back to Kitty’s ANSI colors, and orange and purple, which have none, are left out then. Edit `TAB_COLORS` in `tab_bar.py` to change the list.
 
 ## How to move the bar to the bottom
 

@@ -113,20 +113,20 @@ INDEX_COLOR = re.compile(r"\{fmt\.fg\._([0-9a-fA-F]{6})\}\s*\{index\}")
 # time the menu opens.
 EDITOR_THEME = "~/.config/nvim/lua/config/theme_colors.lua"
 THEME_COLOR = re.compile(r"\b(\w+)[\"']?\s*[=:]\s*[\"']#([0-9a-fA-F]{6})[\"']")
-# Colors offered by the menu, as (menu letter, label, name in the editor
-# theme, kitty color table index to use when the theme lacks the name). Orange
-# and pink have no counterpart among the ANSI colors and are left out then. A
-# colored tab shows its title in the color while inactive and the color as its
-# highlight while active.
+# Colors offered by the menu, as (menu letter, label, names to look up in the
+# editor theme, kitty color table index to use when the theme has none of
+# them). Orange and purple have no counterpart among the ANSI colors and are
+# left out then. A colored tab shows its title in the color while inactive and
+# the color as its highlight while active.
 TAB_COLORS = (
-    ("r", "Red", "red", 1),
-    ("o", "Orange", "orange", None),
-    ("y", "Yellow", "yellow", 3),
-    ("g", "Green", "green", 2),
-    ("c", "Cyan", "cyan", 6),
-    ("b", "Blue", "blue", 4),
-    ("p", "Purple", "purple", 5),
-    ("k", "Pink", "pink", None),
+    ("r", "Red", ("red",), 1),
+    ("o", "Orange", ("orange",), None),
+    ("y", "Yellow", ("yellow",), 3),
+    ("g", "Green", ("green",), 2),
+    ("c", "Cyan", ("cyan",), 6),
+    ("b", "Blue", ("blue",), 4),
+    ("p", "Purple", ("purple",), None),
+    ("m", "Magenta", ("magenta", "pink"), 5),
 )
 
 
@@ -141,8 +141,10 @@ def menu_colors() -> list[tuple[str, str, int]]:
         _ = theme.setdefault(name.lower(), int(rgb, 16))
     table = get_options().color_table
     colors: list[tuple[str, str, int]] = []
-    for letter, label, name, ansi in TAB_COLORS:
-        rgb = theme.get(name, None if ansi is None else table[ansi])
+    for letter, label, names, ansi in TAB_COLORS:
+        rgb = next((theme[name] for name in names if name in theme), None)
+        if rgb is None and ansi is not None:
+            rgb = table[ansi]
         if rgb is not None:
             colors.append((letter, label, rgb))
     return colors
