@@ -5,6 +5,8 @@ from collections.abc import Callable, Sequence
 from typing import NamedTuple, cast
 
 from kitty.fast_data_types import (
+    GLFW_MOUSE_BUTTON_RIGHT,
+    GLFW_PRESS,
     Screen,
     add_timer,
     get_boss,
@@ -21,6 +23,8 @@ from kitty.tab_bar import (
     as_rgb,
     draw_tab_with_separator,
 )
+from kitty.tabs import Tab, TabManager
+from kitty.window import Window
 
 
 def draw_tab(
@@ -271,3 +275,69 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
 
 vars(update_horizontal)["_native_update_horizontal"] = native_update_horizontal
 TabBar.update_horizontal = update_horizontal
+
+
+native_handle_tab_bar_mouse = cast(
+    Callable[[TabManager, float, float, int, int, int], None],
+    getattr(
+        TabManager.handle_tab_bar_mouse,
+        "_native_handle_tab_bar_mouse",
+        TabManager.handle_tab_bar_mouse,
+    ),
+)
+vars(draw_tab)["_color_menu"] = True
+
+
+def choose_tab_color(tab: Tab, window: Window | None) -> None:
+    """Ask for one of TAB_COLORS in an overlay over window and give it to tab."""
+    tab_id = tab.id
+    current = next(
+        (
+            letter
+            for letter, _, rgb in TAB_COLORS
+            if rgb == tab.active_bg == tab.inactive_fg
+        ),
+        "d",
+    )
+    theme = get_options().active_tab_background.as_sharp
+    choices = [f"{letter};#{rgb:06x}:{name}" for letter, name, rgb in TAB_COLORS]
+    choices.append(f"d;{theme}:Default")
+
+    def apply(choice: str) -> None:
+        tab = get_boss().tab_for_id(tab_id)
+        if not choice or tab is None:  # Escape, or the tab was closed meanwhile
+            return
+        rgb = next((rgb for letter, _, rgb in TAB_COLORS if letter == choice), None)
+        tab.active_bg = tab.inactive_fg = rgb
+        tab.active_fg = tab.inactive_bg = None
+        tab.mark_tab_bar_dirty()
+
+    _ = get_boss().choose(
+        f"Color of the tab: {tab.title}",
+        apply,
+        *choices,
+        window=window,
+        default=current,
+        title="Tab color",
+    )
+
+
+def handle_tab_bar_mouse(
+    self: TabManager, x: float, y: float, button: int, modifiers: int, action: int
+) -> None:
+    native_handle_tab_bar_mouse(self, x, y, button, modifiers, action)
+    # kitty does nothing with the right button on the tab bar. Pressing it on
+    # a tab opens the color menu, the way context menus open on macOS.
+    if (
+        button != GLFW_MOUSE_BUTTON_RIGHT
+        or action != GLFW_PRESS
+        or not getattr(self.tab_bar.draw_func, "_color_menu", False)
+    ):
+        return
+    tab = self.tab_for_id(self.tab_bar.tab_id_at(int(x), int(y)))
+    if tab is not None:
+        choose_tab_color(tab, self.active_window)
+
+
+vars(handle_tab_bar_mouse)["_native_handle_tab_bar_mouse"] = native_handle_tab_bar_mouse
+TabManager.handle_tab_bar_mouse = handle_tab_bar_mouse

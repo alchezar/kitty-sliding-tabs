@@ -6,6 +6,13 @@ from collections.abc import Callable
 from .boss import Boss
 from .options.types import Options
 
+GLFW_MOUSE_BUTTON_RIGHT: int
+GLFW_PRESS: int
+
+class Color:
+    @property
+    def as_sharp(self) -> str: ...
+
 class Region:
     left: int
     top: int
