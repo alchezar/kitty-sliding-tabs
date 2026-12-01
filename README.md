@@ -40,15 +40,21 @@ Tested on a Retina Mac with Kitty 0.50.0 and JetBrains Mono, and with Kitty 0.51
 
 ## How to change colors
 
-Edit these settings in `sliding-tabs.conf` and match them in `shaders/active-tab-slide-lite.slang`.
+Edit these settings in `sliding-tabs.conf`. The shader reads the colors the tabs were drawn with, so it needs no changes.
 
-| Color | `sliding-tabs.conf` | Shader |
-| --- | --- | --- |
-| Tab index | `fmt.fg._RRGGBB` in both title templates | `ACTIVE_INDEX`, `INACTIVE_INDEX` |
-| Tab title | `active_tab_foreground`, `inactive_tab_foreground` | `ACTIVE_TITLE`, `INACTIVE_TITLE` |
-| Highlight | `active_tab_background` | `ACTIVE_BACKGROUND` |
+| Color | `sliding-tabs.conf` |
+| --- | --- |
+| Tab index | `fmt.fg._RRGGBB` right before `{index}` in both title templates |
+| Tab title | `active_tab_foreground`, `inactive_tab_foreground` |
+| Highlight | `active_tab_background` |
 
-Use hex in the config and decimal RGB in the shader. For example, `#CBA6F7` becomes `float3(203, 166, 247)`. Set `tab_bar_background` and `inactive_tab_background` to your terminal’s `background`. Restart Kitty.
+Set `tab_bar_background` and `inactive_tab_background` to your terminal’s `background`. Restart Kitty.
+
+## How to color a tab
+
+Right-click a tab and pick a color, by click or by its letter. A colored tab shows its title in that color while inactive and uses it as the highlight while active. Default brings back the colors from `sliding-tabs.conf`, Enter keeps the current color and Escape closes the menu without a change. The color lasts until the tab is closed.
+
+The colors come from your editor theme: `EDITOR_THEME` in `tab_bar.py` points to a file of `name = "#RRGGBB"` pairs, a Neovim Lua palette by default, and the menu looks up `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple` and `pink` in it. The file is read each time the menu opens. Names it lacks fall back to Kitty’s ANSI colors (`purple` to magenta), and orange and pink are left out then. Edit `TAB_COLORS` in `tab_bar.py` to change the list.
 
 ## How to move the bar to the bottom
 
@@ -60,10 +66,10 @@ Edit `CORNER_RADIUS` in `shaders/active-tab-slide-lite.slang`. The default is `2
 
 ## How it works
 
-Kitty’s custom tab bar API draws the labels. Python tracks the highlight’s position. The shader draws the rounded shape and slides it behind the fixed labels in 180 ms. Kitty’s text-cell drawing API alone can move the highlight only in whole-cell steps. Python passes the highlight bounds, the cell size and the bar position to the shader in seven blank cells at the right end of the bar, and the shader paints over them. Font size, display scale and margins are therefore read at run time, not hardcoded. The highlight is composited over a translucent `background_opacity` without darkening the edges. [Kitty tab bar documentation](https://sw.kovidgoyal.net/kitty/conf/#opt-kitty.tab_bar_style)
+Kitty’s custom tab bar API draws the labels. Python tracks the highlight’s position. The shader draws the rounded shape and slides it behind the fixed labels in 180 ms. Kitty’s text-cell drawing API alone can move the highlight only in whole-cell steps. Python passes the highlight bounds, the cell size, the bar position and the colors the tabs were drawn with to the shader in blank cells at the right end of the bar, and the shader paints over them. Font size, display scale, margins and colors are therefore read at run time, not hardcoded. While the highlight slides between two colored tabs, its color fades from one to the other. The highlight is composited over a translucent `background_opacity` without darkening the edges. [Kitty tab bar documentation](https://sw.kovidgoyal.net/kitty/conf/#opt-kitty.tab_bar_style)
 
 ## Caveat
 
 The shader needs Kitty to keep a shared offscreen texture containing the full window. That’s about 63 MiB at 3840 × 2160 with 16 bits per RGBA channel. The animation itself keeps only the transition coordinates and start time in Python. [Kitty shader renderer](https://github.com/kovidgoyal/kitty/blob/v0.50.0/kitty/shaders.c)
 
-Linux is untested. The second value of `tab_bar_margin_height` must stay `0`. When fewer than seven blank cells remain at the right end of the bar, the tabs fall back to Kitty’s square highlight and switch instantly. Removing `custom_shaders active-tab-slide-lite` from `sliding-tabs.conf` gives square tabs with instant switching.
+Linux is untested. The second value of `tab_bar_margin_height` must stay `0`. The record needs 14 blank cells at the right end of the bar, plus one for each different title color among the inactive tabs. When fewer remain, the tabs fall back to Kitty’s square highlight and switch instantly. A tab given its own `inactive_bg` with `kitten @ set-tab-color` looks slightly off while the highlight passes over it. Removing `custom_shaders active-tab-slide-lite` from `sliding-tabs.conf` gives square tabs with instant switching.
