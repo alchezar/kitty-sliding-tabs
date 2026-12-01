@@ -87,11 +87,44 @@ TabBar.layout = layout
 
 SLIDE_SECONDS = 0.180
 # The record the shader reads from the last blank cells of the bar, left to
-# right: current highlight left/right, target left/right, grid left edge, row
-# height, cell width (all in pixels). The shader finds the record by scanning
-# in from the right edge for the cell-width cell, so nothing about the font
-# size, display scale or margins is hardcoded on either side.
-RECORD_SIGNATURE = (1, 2, 3, 2, 2, 1, 3)
+# right: highlight colors (see color_record), current highlight left/right,
+# target left/right, grid left edge, row height, cell width (all in pixels).
+# The shader finds the record by scanning in from the right edge for the
+# cell-width cell, so nothing about the font size, display scale or margins is
+# hardcoded on either side.
+RECORD_SIGNATURE = (2, 1, 2, 3, 2, 2, 1, 3)
+
+# Per-tab colors, as (menu letter, name, sRGB). A colored tab shows its title
+# in the color while inactive and the color as its highlight while active.
+# The shader keeps the same colors in TAB_COLORS, in the same order, and the
+# record refers to them by position. At most 15 colors fit in the record.
+TAB_COLORS = (
+    ("r", "Red", 0xF38BA8),
+    ("o", "Orange", 0xFAB387),
+    ("y", "Yellow", 0xF9E2AF),
+    ("g", "Green", 0xA6E3A1),
+    ("t", "Teal", 0x94E2D5),
+    ("b", "Blue", 0x89B4FA),
+    ("p", "Pink", 0xF5C2E7),
+)
+
+
+def tab_color_index(tab: TabBarData) -> int | None:
+    """Return the tab's color as a position in TAB_COLORS counted from 1.
+
+    0 stands for the theme colors. None means per-tab colors the shader cannot
+    reproduce, such as an arbitrary `kitten @ set-tab-color`.
+    """
+    if tab.active_fg is not None or tab.inactive_bg is not None:
+        return None
+    if tab.active_bg != tab.inactive_fg:
+        return None
+    if tab.active_bg is None:
+        return 0
+    return next(
+        (i for i, (_, _, rgb) in enumerate(TAB_COLORS, 1) if rgb == tab.active_bg),
+        None,
+    )
 
 
 class TabSlide(NamedTuple):
@@ -100,14 +133,27 @@ class TabSlide(NamedTuple):
     source: tuple[int, int]
     target: tuple[int, int]
     started: float
+    # Colors of the highlight at the source and at the target, see
+    # tab_color_index. The highlight fades from one to the other.
+    source_color: int
+    color: int
+
+    def remaining(self, now: float) -> float:
+        """Return the eased share of the slide still to go, 0 at rest."""
+        return (1 - min(1.0, max(0.0, (now - self.started) / SLIDE_SECONDS))) ** 3
 
     def bounds(self, now: float) -> tuple[int, int]:
-        remaining = 1 - min(1.0, max(0.0, (now - self.started) / SLIDE_SECONDS))
+        remaining = self.remaining(now)
 
         def at(start: int, end: int) -> int:
-            return round(end + (start - end) * remaining**3)
+            return round(end + (start - end) * remaining)
 
         return at(self.source[0], self.target[0]), at(self.source[1], self.target[1])
+
+    def color_record(self, now: float) -> int:
+        """Pack the target color, source color and fade progress in 13 bits."""
+        progress = round((1 - self.remaining(now)) * 31)
+        return self.color | (self.source_color << 4) | (progress << 8)
 
 
 def slide_marker_color(value: int, signature: int) -> int:
@@ -143,7 +189,11 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
         ),
         None,
     )
-    if active is None or extent is None:
+    color = None if active is None else tab_color_index(active)
+    # Colors of inactive tabs only matter while the highlight passes over
+    # them, so only the active tab's colors decide whether the shader can
+    # draw the bar.
+    if active is None or extent is None or color is None:
         vars(self)["_tab_slide"] = None
         return changed
 
@@ -157,15 +207,17 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     now = time.monotonic()
     old = cast(TabSlide | None, getattr(self, "_tab_slide", None))
     if old is None or old.layout != layout_key:
-        slide = TabSlide(layout_key, active.tab_id, target, target, now)
+        slide = TabSlide(layout_key, active.tab_id, target, target, now, color, color)
     elif old.tab_id != active.tab_id:
-        slide = TabSlide(layout_key, active.tab_id, old.bounds(now), target, now)
+        slide = TabSlide(
+            layout_key, active.tab_id, old.bounds(now), target, now, old.color, color
+        )
     else:
-        slide = old._replace(target=target)
+        slide = old._replace(target=target, color=color)
 
     animating = slide.source != slide.target and now - slide.started < SLIDE_SECONDS
     if not animating:
-        slide = slide._replace(source=target)
+        slide = slide._replace(source=target, source_color=color)
     vars(self)["_tab_slide"] = slide
 
     # Publish the bounds even when the highlight is at rest, so the shader
@@ -176,13 +228,20 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     line = screen.line(0)
     after_tabs = max(item.x.end for item in self.tab_extents)
     slot = screen.columns - len(RECORD_SIGNATURE)
-    values = (*slide.bounds(now), *target, g.left, cell_height, cell_width)
+    values = (
+        slide.color_record(now),
+        *slide.bounds(now),
+        *target,
+        g.left,
+        cell_height,
+        cell_width,
+    )
     if (
         slot <= after_tabs
         or not all(line[x] in (" ", "\x00") for x in range(slot, screen.columns))
         or any(value < 0 or value >= 8192 for value in values)
     ):
-        vars(self)["_tab_slide"] = slide._replace(source=target)
+        vars(self)["_tab_slide"] = slide._replace(source=target, source_color=color)
         return changed
 
     cursor = screen.cursor

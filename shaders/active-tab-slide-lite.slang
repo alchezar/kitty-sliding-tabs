@@ -9,7 +9,7 @@ static const float HIGHLIGHT_Y_INSET_PX = 0.5;
 // tab_bar.py writes a record of RECORD_CELLS cells ending in the last column
 // of the bar; see RECORD_SIGNATURE there. Geometry comes from that record, so
 // font size, display scale and margins are not hardcoded here.
-static const int RECORD_CELLS = 7;
+static const int RECORD_CELLS = 8;
 // How far in from the right window edge to look for the record, and the
 // largest cell width accepted, both in pixels.
 static const int MAX_SCAN_PX = 256;
@@ -21,6 +21,20 @@ static const float3 ACTIVE_TITLE = float3(30, 30, 46);
 static const float3 ACTIVE_INDEX = float3(88, 91, 112);
 static const float3 INACTIVE_TITLE = float3(205, 214, 244);
 static const float3 INACTIVE_INDEX = float3(147, 153, 178);
+// Per-tab colors: keep in sync with TAB_COLORS in tab_bar.py, same order.
+// The record refers to them by position counted from 1; 0 means the theme
+// colors above. A colored tab has its title in the color while inactive and
+// the color as its highlight while active.
+static const int TAB_COLOR_COUNT = 7;
+static const float3 TAB_COLORS[TAB_COLOR_COUNT] = {
+    float3(243, 139, 168),  // Red
+    float3(250, 179, 135),  // Orange
+    float3(249, 226, 175),  // Yellow
+    float3(166, 227, 161),  // Green
+    float3(148, 226, 213),  // Teal
+    float3(137, 180, 250),  // Blue
+    float3(245, 194, 231),  // Pink
+};
 
 float linear_channel(float srgb) {
     float value = srgb / 255.0;
@@ -44,6 +58,30 @@ int read_marker(KittyTexture texture, float2 pixel, float x, float y, int signat
 float coverage_of(float3 color, float3 background, float3 ink) {
     float3 delta = ink - background;
     return saturate(dot(color - background, delta) / max(dot(delta, delta), 0.00001));
+}
+
+// Highlight color and inactive title color of a tab color index, linear RGB.
+float3 tab_highlight(int index) {
+    return linear_rgb(index == 0 ? ACTIVE_BACKGROUND : TAB_COLORS[max(index - 1, 0)]);
+}
+
+float3 tab_title(int index) {
+    return linear_rgb(index == 0 ? INACTIVE_TITLE : TAB_COLORS[max(index - 1, 0)]);
+}
+
+// The ink that explains a text pixel best, with its coverage.
+struct Ink {
+    float3 color;
+    float coverage;
+    float error;
+    bool number;
+};
+
+Ink fit_ink(float3 color, float3 background, float3 ink, bool number, Ink best) {
+    float coverage = coverage_of(color, background, ink);
+    float error = distance(color, lerp(background, ink, coverage));
+    if (error >= best.error) return best;
+    return { ink, coverage, error, number };
 }
 
 struct CornerSamples {
@@ -72,9 +110,11 @@ float4 over(float3 top, float top_a, float3 bottom, float bottom_a) {
 }
 
 // background_alpha is the alpha of the translucent default background
-// (background_opacity); the active tab fill is opaque.
+// (background_opacity); the active tab fill is opaque. highlight is the color
+// of the moving fill, target_color the color index of the active tab.
 float4 paint_slide(float4 color, float x, CornerSamples corners, float3 background,
-                   float background_alpha, float3 highlight, float2 visible, float2 target) {
+                   float background_alpha, float3 highlight, int target_color,
+                   float2 visible, float2 target) {
     bool under_target = x >= target.x && x < target.y;
     float distance_to_side = min(x - visible.x, visible.y - x);
     if (!under_target && distance_to_side < 0.0) return color;
@@ -83,30 +123,40 @@ float4 paint_slide(float4 color, float x, CornerSamples corners, float3 backgrou
     float fill = dot(coverage, float4(0.25));
     float4 new_background = over(highlight, fill, background, background_alpha);
 
-    // Recover text coverage from the title and index colors and composite it
-    // in place over the moving fill. The labels never translate.
-    float3 inactive_title = linear_rgb(INACTIVE_TITLE);
+    // Recover text coverage from the colors kitty drew the labels in and
+    // composite it in place over the moving fill. The labels never translate.
+    // kitty drew the active tab over its own highlight; elsewhere the title
+    // can be in any tab color, so the best fitting one is taken.
     float3 inactive_number = linear_rgb(INACTIVE_INDEX);
     float3 active_title = linear_rgb(ACTIVE_TITLE);
     float3 active_number = linear_rgb(ACTIVE_INDEX);
-    float3 original_background = under_target ? highlight : background;
-    float3 old_title = under_target ? active_title : inactive_title;
-    float3 old_number = under_target ? active_number : inactive_number;
-    float title_alpha = coverage_of(color.rgb, original_background, old_title);
-    float number_alpha = coverage_of(color.rgb, original_background, old_number);
-    bool number = distance(color.rgb, lerp(original_background, old_number, number_alpha))
-                < distance(color.rgb, lerp(original_background, old_title, title_alpha));
-    float3 title = lerp(inactive_title, active_title, fill);
-    float3 index = lerp(inactive_number, active_number, fill);
+    float3 original_background = under_target ? tab_highlight(target_color) : background;
+    Ink none = { float3(0.0), 0.0, 1e9, false };
+    Ink ink;
+    float3 inactive_title;
+    if (under_target) {
+        ink = fit_ink(color.rgb, original_background, active_number, true, none);
+        ink = fit_ink(color.rgb, original_background, active_title, false, ink);
+        inactive_title = tab_title(target_color);
+    } else {
+        ink = fit_ink(color.rgb, original_background, inactive_number, true, none);
+        for (int i = 0; i <= TAB_COLOR_COUNT; ++i)
+            ink = fit_ink(color.rgb, original_background, tab_title(i), false, ink);
+        inactive_title = ink.color;
+    }
+    float3 text = ink.number ? lerp(inactive_number, active_number, fill)
+                             : lerp(inactive_title, active_title, fill);
     // kitty composites text premultiplied over the translucent background, so
     // the straight-alpha blend weight is coverage / alpha: scale it back.
-    float text_coverage = (number ? number_alpha : title_alpha) * color.a;
-    return over(number ? index : title, text_coverage, new_background.rgb, new_background.a);
+    return over(text, ink.coverage * color.a, new_background.rgb, new_background.a);
 }
 
 
 struct BarRecord {
     bool valid;
+    int color;         // color index of the active tab, see TAB_COLORS
+    int source_color;  // color index the highlight fades from
+    float progress;    // how far the fade has gone, 0 to 1
     float2 visible;    // current highlight left/right edge, px
     float2 target;     // active tab left/right edge, px
     float grid_left;   // left edge of the tab bar cell grid, px
@@ -118,6 +168,9 @@ struct BarRecord {
 BarRecord no_record() {
     BarRecord r;
     r.valid = false;
+    r.color = 0;
+    r.source_color = 0;
+    r.progress = 1.0;
     r.visible = float2(0.0);
     r.target = float2(0.0);
     r.grid_left = 0.0;
@@ -162,17 +215,24 @@ BarRecord find_record(KittyTexture tex, float2 pixel, float viewport_width, floa
         return no_record();
 
     float center = start + 0.5 * cw;
-    int left = read_marker(tex, pixel, center, edge_y, 1);
-    int right = read_marker(tex, pixel, center + cw, edge_y, 2);
-    int target_left = read_marker(tex, pixel, center + 2.0 * cw, edge_y, 3);
-    int target_right = read_marker(tex, pixel, center + 3.0 * cw, edge_y, 2);
-    int grid_left = read_marker(tex, pixel, center + 4.0 * cw, edge_y, 2);
-    if (grid_left < 0 || left < grid_left || right <= left || target_left < grid_left
+    int colors = read_marker(tex, pixel, center, edge_y, 2);
+    int left = read_marker(tex, pixel, center + cw, edge_y, 1);
+    int right = read_marker(tex, pixel, center + 2.0 * cw, edge_y, 2);
+    int target_left = read_marker(tex, pixel, center + 3.0 * cw, edge_y, 3);
+    int target_right = read_marker(tex, pixel, center + 4.0 * cw, edge_y, 2);
+    int grid_left = read_marker(tex, pixel, center + 5.0 * cw, edge_y, 2);
+    int color = colors & 15;
+    int source_color = (colors >> 4) & 15;
+    if (colors < 0 || color > TAB_COLOR_COUNT || source_color > TAB_COLOR_COUNT
+        || grid_left < 0 || left < grid_left || right <= left || target_left < grid_left
         || target_right <= target_left || float(right) > start || float(target_right) > start)
         return no_record();
 
     BarRecord r;
     r.valid = true;
+    r.color = color;
+    r.source_color = source_color;
+    r.progress = float(colors >> 8) / 31.0;
     r.visible = float2(float(left), float(right));
     r.target = float2(float(target_left), float(target_right));
     r.grid_left = float(grid_left);
@@ -226,6 +286,7 @@ public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomSh
     if (x < bar.grid_left || x >= bar.start) return float4(background, background_alpha);
 
     CornerSamples corners = sample_corners(row_y, bar.row_height);
-    return paint_slide(color, x, corners, background, background_alpha, linear_rgb(ACTIVE_BACKGROUND),
+    float3 highlight = lerp(tab_highlight(bar.source_color), tab_highlight(bar.color), bar.progress);
+    return paint_slide(color, x, corners, background, background_alpha, highlight, bar.color,
                        bar.visible, bar.target);
 }

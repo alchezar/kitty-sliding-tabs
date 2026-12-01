@@ -13,6 +13,14 @@ class TabBarData(NamedTuple):
     needs_attention: bool = False
     tab_id: int = -1
     os_window_id: int = 0
+    num_windows: int = 0
+    num_window_groups: int = 0
+    layout_name: str = ""
+    has_activity_since_last_focus: bool = False
+    active_fg: int | None = None
+    active_bg: int | None = None
+    inactive_fg: int | None = None
+    inactive_bg: int | None = None
 
 class DrawData(NamedTuple):
     leading_spaces: int
