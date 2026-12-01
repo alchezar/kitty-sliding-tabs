@@ -53,12 +53,12 @@ TabBar.layout = layout
 
 
 SLIDE_SECONDS = 0.180
-# Cell width:height of the font in use (Iosevka Chill Nerd 17.5pt, cell_height -16.4px on Retina).
-# Must match CELL_RATIO in shaders/active-tab-slide-lite.slang.
-CELL_RATIO = (18, 37)
-# The shader reads four blank cells near the right edge.
-SLIDE_SLOTS = (0, 32, 48, 64)
-SLIDE_SIGNATURE = (1, 2, 3, 2)
+# The record the shader reads from the last blank cells of the bar, left to
+# right: current highlight left/right, target left/right, grid left edge, row
+# height, cell width (all in pixels). The shader finds the record by scanning
+# in from the right edge for the cell-width cell, so nothing about the font
+# size, display scale or margins is hardcoded on either side.
+RECORD_SIGNATURE = (1, 2, 3, 2, 2, 1, 3)
 
 
 class TabSlide(NamedTuple):
@@ -101,15 +101,7 @@ def update_horizontal(self, data):
 
     screen = self.screen
     g = self.window_geometry
-    _, _, viewport_width, viewport_height, cell_width, cell_height = viewport_for_window(self.os_window_id)
-    # Match the Retina geometry decoded in the shader: a 12 px left margin and
-    # a 12 px gap to the window edge the bar sits on (top or bottom). Fall back
-    # to the normal instantaneous highlight if this grid cannot be encoded safely.
-    expected_width = (2 * CELL_RATIO[0] * cell_height + CELL_RATIO[1]) // (2 * CELL_RATIO[1])
-    if g.left != 12 or 12 not in (g.top, viewport_height - g.bottom) or cell_width != expected_width or \
-            screen.columns != (viewport_width - 24) // cell_width:
-        self._tab_slide = None
-        return changed
+    _, _, viewport_width, _, cell_width, cell_height = viewport_for_window(self.os_window_id)
     target = (g.left + extent.start * cell_width, g.left + extent.end * cell_width)
     layout_key = (viewport_width, cell_width, cell_height)
     now = time.monotonic()
@@ -129,20 +121,21 @@ def update_horizontal(self, data):
     # Publish the bounds even when the highlight is at rest, so the shader
     # draws the rounded shape from coordinates instead of guessing the tab
     # edges from pixels (tall glyphs such as '/' reach the edge scanline).
+    # The record must end in the last column, where the shader looks for it.
+    # A crowded bar leaves no room: kitty's square highlight is shown then.
     line = screen.line(0)
     after_tabs = max(item.x.end for item in self.tab_extents)
-    slot = next((start for offset in SLIDE_SLOTS
-                 if (start := screen.columns - 4 - offset) > after_tabs
-                 and all(line[x] in (' ', '\x00') for x in range(start, start + 4))), None)
-    values = (*slide.bounds(now), *target)
-    if slot is None or any(value < 0 or value >= 8192 for value in values):
+    slot = screen.columns - len(RECORD_SIGNATURE)
+    values = (*slide.bounds(now), *target, g.left, cell_height, cell_width)
+    if slot <= after_tabs or not all(line[x] in (' ', '\x00') for x in range(slot, screen.columns)) or \
+            any(value < 0 or value >= 8192 for value in values):
         self._tab_slide = slide._replace(source=target)
         return changed
 
     cursor = screen.cursor
     previous_x, previous_bg = cursor.x, cursor.bg
     cursor.x = slot
-    for value, signature in zip(values, SLIDE_SIGNATURE):
+    for value, signature in zip(values, RECORD_SIGNATURE):
         cursor.bg = slide_marker_color(value, signature)
         screen.draw(' ')
     cursor.x, cursor.bg = previous_x, previous_bg
