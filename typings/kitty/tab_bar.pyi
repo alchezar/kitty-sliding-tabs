@@ -1,0 +1,58 @@
+# Minimal stubs for the part of kitty used by tab_bar.py, taken from the
+# kitty 0.51.1 sources. kitty's Python modules exist only inside kitty.
+
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
+
+from .fast_data_types import Region, Screen
+from .types import WindowGeometry
+
+class TabBarData(NamedTuple):
+    title: str
+    is_active: bool = False
+    needs_attention: bool = False
+    tab_id: int = -1
+    os_window_id: int = 0
+
+class DrawData(NamedTuple):
+    leading_spaces: int
+    sep: str
+    trailing_spaces: int
+    title_template: str
+    active_title_template: str | None
+
+class ExtraData:
+    prev_tab: TabBarData | None
+    next_tab: TabBarData | None
+    for_layout: bool
+
+class CellRange(NamedTuple):
+    start: int
+    end: int
+
+class TabExtent(NamedTuple):
+    tab_id: int
+    x: CellRange
+    y: CellRange
+
+DrawTabFunc = Callable[[DrawData, Screen, TabBarData, int, int, int, bool, ExtraData], int]
+
+class TabBar:
+    os_window_id: int
+    screen: Screen
+    draw_func: DrawTabFunc
+    tab_extents: Sequence[TabExtent]
+    window_geometry: WindowGeometry
+    margin_width: int
+    is_vertical: bool
+    laid_out_once: bool
+    _last_viewport: tuple[Region, Region, int, int] | None
+    def layout(self) -> None: ...
+    def update_blank_rects(self, central: Region, tab_bar: Region, vw: int, vh: int) -> None: ...
+    def update_horizontal(self, data: Sequence[TabBarData]) -> bool: ...
+
+def as_rgb(x: int) -> int: ...
+def draw_tab_with_separator(
+    draw_data: DrawData, screen: Screen, tab: TabBarData, before: int, max_tab_length: int,
+    index: int, is_last: bool, extra_data: ExtraData,
+) -> int: ...

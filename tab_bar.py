@@ -1,9 +1,11 @@
 """Draw numbered Kitty tabs with a sliding rounded highlight."""
 
 import time
-from typing import NamedTuple
+from collections.abc import Callable, Sequence
+from typing import NamedTuple, cast
 
 from kitty.fast_data_types import (
+    Screen,
     add_timer,
     get_boss,
     get_options,
@@ -11,10 +13,13 @@ from kitty.fast_data_types import (
     set_tab_bar_render_data,
     viewport_for_window,
 )
-from kitty.tab_bar import TabBar, as_rgb, draw_tab_with_separator
+from kitty.tab_bar import DrawData, ExtraData, TabBar, TabBarData, as_rgb, draw_tab_with_separator
 
 
-def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, extra_data):
+def draw_tab(
+    draw_data: DrawData, screen: Screen, tab: TabBarData, before: int, max_tab_length: int,
+    index: int, is_last: bool, extra_data: ExtraData,
+) -> int:
     if not tab.is_active or max_tab_length < 4:
         return draw_tab_with_separator(
             draw_data, screen, tab, before, max_tab_length, index, is_last, extra_data)
@@ -30,13 +35,19 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
 # Kitty normally splits the unused fraction of a character cell between both
 # edges. Leave those spare pixels on the right so the configured left margin
 # remains equal to the top margin at every window width.
-native_layout = getattr(TabBar.layout, '_native_layout', TabBar.layout)
-draw_tab._equal_margins = True
+#
+# The markers below are function attributes: kitty wraps draw_tab with
+# functools.wraps, which copies them, and a reloaded tab_bar.py finds the
+# original methods through them instead of wrapping its own patches.
+native_layout = cast(Callable[[TabBar], None],
+                     getattr(TabBar.layout, '_native_layout', TabBar.layout))
+setattr(draw_tab, '_equal_margins', True)
 
 
-def layout(self):
+def layout(self: TabBar) -> None:
     native_layout(self)
-    if not getattr(self.draw_func, '_equal_margins', False) or self.is_vertical or not self.laid_out_once:
+    if not getattr(self.draw_func, '_equal_margins', False) or self.is_vertical or \
+            not self.laid_out_once or self._last_viewport is None:
         return
     geometry = self.window_geometry
     offset = geometry.left - self.margin_width
@@ -48,7 +59,7 @@ def layout(self):
     set_tab_bar_render_data(self.os_window_id, self.screen, *geometry[:4])
 
 
-layout._native_layout = native_layout
+setattr(layout, '_native_layout', native_layout)
 TabBar.layout = layout
 
 
@@ -62,31 +73,35 @@ RECORD_SIGNATURE = (1, 2, 3, 2, 2, 1, 3)
 
 
 class TabSlide(NamedTuple):
-    layout: tuple
+    layout: tuple[int, int, int]
     tab_id: int
-    source: tuple
-    target: tuple
+    source: tuple[int, int]
+    target: tuple[int, int]
     started: float
 
-    def bounds(self, now):
+    def bounds(self, now: float) -> tuple[int, int]:
         remaining = 1 - min(1.0, max(0.0, (now - self.started) / SLIDE_SECONDS))
-        return tuple(round(end + (start - end) * remaining ** 3)
-                     for start, end in zip(self.source, self.target))
+
+        def at(start: int, end: int) -> int:
+            return round(end + (start - end) * remaining ** 3)
+
+        return at(self.source[0], self.target[0]), at(self.source[1], self.target[1])
 
 
-def slide_marker_color(value, signature):
+def slide_marker_color(value: int, signature: int) -> int:
     packed = value | (signature << 13)
     # Widely spaced sRGB levels survive Kitty's linear-color framebuffer.
     channels = [96 + 5 * ((packed >> shift) & 31) for shift in (10, 5, 0)]
     return as_rgb((channels[0] << 16) | (channels[1] << 8) | channels[2])
 
 
-native_update_horizontal = getattr(TabBar.update_horizontal, '_native_update_horizontal',
-                                   TabBar.update_horizontal)
-draw_tab._slide_lite = True
+native_update_horizontal = cast(
+    Callable[[TabBar, Sequence[TabBarData]], bool],
+    getattr(TabBar.update_horizontal, '_native_update_horizontal', TabBar.update_horizontal))
+setattr(draw_tab, '_slide_lite', True)
 
 
-def update_horizontal(self, data):
+def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     changed = native_update_horizontal(self, data)
     if not getattr(self.draw_func, '_slide_lite', False) or \
             'active-tab-slide-lite' not in get_options().custom_shaders:
@@ -95,8 +110,8 @@ def update_horizontal(self, data):
     active = next((tab for tab in data if tab.is_active), None)
     extent = next((item.x for item in self.tab_extents
                    if active is not None and item.tab_id == active.tab_id), None)
-    if extent is None:
-        self._tab_slide = None
+    if active is None or extent is None:
+        setattr(self, '_tab_slide', None)
         return changed
 
     screen = self.screen
@@ -105,7 +120,7 @@ def update_horizontal(self, data):
     target = (g.left + extent.start * cell_width, g.left + extent.end * cell_width)
     layout_key = (viewport_width, cell_width, cell_height)
     now = time.monotonic()
-    old = getattr(self, '_tab_slide', None)
+    old = cast(TabSlide | None, getattr(self, '_tab_slide', None))
     if old is None or old.layout != layout_key:
         slide = TabSlide(layout_key, active.tab_id, target, target, now)
     elif old.tab_id != active.tab_id:
@@ -116,7 +131,7 @@ def update_horizontal(self, data):
     animating = slide.source != slide.target and now - slide.started < SLIDE_SECONDS
     if not animating:
         slide = slide._replace(source=target)
-    self._tab_slide = slide
+    setattr(self, '_tab_slide', slide)
 
     # Publish the bounds even when the highlight is at rest, so the shader
     # draws the rounded shape from coordinates instead of guessing the tab
@@ -129,7 +144,7 @@ def update_horizontal(self, data):
     values = (*slide.bounds(now), *target, g.left, cell_height, cell_width)
     if slot <= after_tabs or not all(line[x] in (' ', '\x00') for x in range(slot, screen.columns)) or \
             any(value < 0 or value >= 8192 for value in values):
-        self._tab_slide = slide._replace(source=target)
+        setattr(self, '_tab_slide', slide._replace(source=target))
         return changed
 
     cursor = screen.cursor
@@ -141,16 +156,16 @@ def update_horizontal(self, data):
     cursor.x, cursor.bg = previous_x, previous_bg
 
     if animating and not getattr(self, '_tab_slide_timer', None):
-        def next_frame(_timer_id):
-            self._tab_slide_timer = None
+        def next_frame(_timer_id: int | None) -> None:
+            setattr(self, '_tab_slide_timer', None)
             manager = get_boss().os_window_map.get(self.os_window_id)
             if manager is not None and not manager.tab_bar_hidden and manager.tab_bar_should_be_visible:
                 manager.update_tab_bar_data()
                 mark_tab_bar_dirty(self.os_window_id, True)
 
-        self._tab_slide_timer = add_timer(next_frame, 0.010, False)
+        setattr(self, '_tab_slide_timer', add_timer(next_frame, 0.010, False))
     return changed
 
 
-update_horizontal._native_update_horizontal = native_update_horizontal
+setattr(update_horizontal, '_native_update_horizontal', native_update_horizontal)
 TabBar.update_horizontal = update_horizontal
