@@ -288,8 +288,11 @@ native_handle_tab_bar_mouse = cast(
 vars(draw_tab)["_color_menu"] = True
 
 
-def choose_tab_color(tab: Tab, window: Window | None) -> None:
-    """Ask for one of TAB_COLORS in an overlay over window and give it to tab."""
+def choose_tab_color(tab: Tab, window: Window | None) -> Window | None:
+    """Ask for one of TAB_COLORS in an overlay over window and give it to tab.
+
+    Return the overlay window.
+    """
     tab_id = tab.id
     current = next(
         (
@@ -312,8 +315,8 @@ def choose_tab_color(tab: Tab, window: Window | None) -> None:
         tab.active_fg = tab.inactive_bg = None
         tab.mark_tab_bar_dirty()
 
-    _ = get_boss().choose(
-        f"Color of the tab: {tab.title}",
+    return get_boss().choose(
+        f"Color of the tab: {tab.effective_title}",
         apply,
         *choices,
         window=window,
@@ -335,8 +338,14 @@ def handle_tab_bar_mouse(
     ):
         return
     tab = self.tab_for_id(self.tab_bar.tab_id_at(int(x), int(y)))
-    if tab is not None:
-        choose_tab_color(tab, self.active_window)
+    if tab is None:
+        return
+    # One menu at a time: a right click while a menu is open replaces it.
+    previous = cast(int | None, getattr(self, "_color_menu_window", None))
+    if previous is not None:
+        get_boss().mark_window_for_close(previous)
+    menu = choose_tab_color(tab, self.active_window)
+    vars(self)["_color_menu_window"] = None if menu is None else menu.id
 
 
 vars(handle_tab_bar_mouse)["_native_handle_tab_bar_mouse"] = native_handle_tab_bar_mouse

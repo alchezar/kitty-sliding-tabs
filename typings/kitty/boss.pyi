@@ -9,6 +9,7 @@ from .window import Window
 class Boss:
     os_window_map: dict[int, TabManager]
     def tab_for_id(self, tab_id: int) -> Tab | None: ...
+    def mark_window_for_close(self, q: Window | int | None = None) -> None: ...
     def choose(
         self,
         msg: str,
