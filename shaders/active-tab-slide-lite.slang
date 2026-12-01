@@ -101,51 +101,6 @@ float4 paint_slide(float4 color, float x, CornerSamples corners, float3 backgrou
 }
 
 
-float static_corner_coverage(KittyTextures t, float2 pixel, float sample_y, float inset,
-                             float3 background, float3 highlight) {
-    float2 sample_x = t.pos.x / pixel.x + float2(-inset, inset);
-    float3 left = t.backbuffer.Sample(float2(sample_x.x * pixel.x, sample_y)).rgb;
-    float3 right = t.backbuffer.Sample(float2(sample_x.y * pixel.x, sample_y)).rgb;
-    // Kitty can extend the first tab's fill into the window margin.
-    float left_edge = saturate(sample_x.x - MARGIN_PX + 0.5);
-    float right_edge = saturate(1.0 / pixel.x - MARGIN_PX - sample_x.y + 0.5);
-    return min(coverage_of(left, background, highlight) * left_edge,
-               coverage_of(right, background, highlight) * right_edge);
-}
-
-// Fallback used only when the Python side cannot publish the tab bounds
-// (crowded bar, unexpected geometry). It infers the tab edges from the edge
-// scanline, so glyphs that reach that scanline can still nick the fill.
-float4 paint_static_corners(float4 color, KittyTextures t, float2 pixel, float sample_y,
-                            CornerSamples corners, float3 background, float background_alpha,
-                            float3 highlight) {
-    float fill = dot(corners.coverage, float4(0.25));
-    if (fill >= 1.0 && !any(corners.insets > 0.0)) return color;
-    if (distance(color.rgb, highlight) >= 0.035) return color;
-    // The highlight may share its color with inactive titles. The tab fill
-    // spans the whole row, so only touch pixels whose edge scanline at the
-    // same x is fill too; inactive text there sits on plain background.
-    float3 edge = t.backbuffer.Sample(float2(t.pos.x, sample_y)).rgb;
-    if (coverage_of(edge, background, highlight) < 0.5) return color;
-
-    // Shift the native fill's edge along the top scanline. Each bilinear
-    // sample supplies the horizontal coverage for one vertical subsample.
-    if (fill > 0.0 && any(corners.insets > 0.0)) {
-        float furthest = max(corners.insets.x, corners.insets.w);
-        float outer = static_corner_coverage(t, pixel, sample_y, furthest, background, highlight);
-        if (outer < 0.999) {
-            fill = 0.0;
-            for (int i = 0; i < 4; ++i) {
-                if (corners.coverage[i] <= 0.0) continue;
-                fill += corners.insets[i] == furthest ? outer :
-                        static_corner_coverage(t, pixel, sample_y, corners.insets[i], background, highlight);
-            }
-            fill *= 0.25;
-        }
-    }
-    return over(color.rgb, fill * color.a, background, background_alpha);
-}
-
 public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomShaderData d) {
     float2 pixel = 1.0 / float2(d.viewport_size_pixels);
     // The tab bar sits either above the central area (tab_bar_edge top) or
@@ -190,6 +145,8 @@ public float4 fragment_main(float4 color, KittyTextures t, uniform KittyCustomSh
         return paint_slide(color, x, corners, background, background_alpha, highlight,
                            float2(float(left), float(right)), float2(float(target_left), float(target_right)));
     }
-    return paint_static_corners(color, t, pixel, top - 0.5 * pixel.y, corners, background,
-                                background_alpha, highlight);
+    // No published bounds (crowded bar or a grid the Python side cannot
+    // encode): keep kitty's own square highlight rather than guessing the
+    // tab edges from pixels, which carved notches around tall glyphs.
+    return color;
 }
