@@ -4,7 +4,7 @@
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
-from .fast_data_types import Region, Screen
+from .fast_data_types import Color, Region, Screen
 from .types import WindowGeometry
 
 class TabBarData(NamedTuple):
@@ -26,8 +26,17 @@ class DrawData(NamedTuple):
     leading_spaces: int
     sep: str
     trailing_spaces: int
+    bell_on_tab: str
+    alpha: Sequence[float]
+    active_fg: Color
+    active_bg: Color
+    inactive_fg: Color
+    inactive_bg: Color
+    default_bg: Color
     title_template: str
     active_title_template: str | None
+    def tab_fg(self, tab: TabBarData) -> int: ...
+    def tab_bg(self, tab: TabBarData) -> int: ...
 
 class ExtraData:
     prev_tab: TabBarData | None
@@ -43,12 +52,15 @@ class TabExtent(NamedTuple):
     x: CellRange
     y: CellRange
 
-DrawTabFunc = Callable[[DrawData, Screen, TabBarData, int, int, int, bool, ExtraData], int]
+DrawTabFunc = Callable[
+    [DrawData, Screen, TabBarData, int, int, int, bool, ExtraData], int
+]
 
 class TabBar:
     os_window_id: int
     screen: Screen
     draw_func: DrawTabFunc
+    draw_data: DrawData
     tab_extents: Sequence[TabExtent]
     window_geometry: WindowGeometry
     margin_width: int
@@ -57,11 +69,19 @@ class TabBar:
     _last_viewport: tuple[Region, Region, int, int] | None
     def layout(self) -> None: ...
     def tab_id_at(self, x: int, y: int) -> int: ...
-    def update_blank_rects(self, central: Region, tab_bar: Region, vw: int, vh: int) -> None: ...
+    def update_blank_rects(
+        self, central: Region, tab_bar: Region, vw: int, vh: int
+    ) -> None: ...
     def update_horizontal(self, data: Sequence[TabBarData]) -> bool: ...
 
 def as_rgb(x: int) -> int: ...
 def draw_tab_with_separator(
-    draw_data: DrawData, screen: Screen, tab: TabBarData, before: int, max_tab_length: int,
-    index: int, is_last: bool, extra_data: ExtraData,
+    draw_data: DrawData,
+    screen: Screen,
+    tab: TabBarData,
+    before: int,
+    max_tab_length: int,
+    index: int,
+    is_last: bool,
+    extra_data: ExtraData,
 ) -> int: ...

@@ -12,6 +12,7 @@ GLFW_PRESS: int
 class Color:
     @property
     def as_sharp(self) -> str: ...
+    def __int__(self) -> int: ...
 
 class Region:
     left: int

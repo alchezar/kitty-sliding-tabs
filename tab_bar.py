@@ -1,5 +1,6 @@
 """Draw numbered Kitty tabs with a sliding rounded highlight."""
 
+import re
 import time
 from collections.abc import Callable, Sequence
 from typing import NamedTuple, cast
@@ -91,17 +92,24 @@ TabBar.layout = layout
 
 SLIDE_SECONDS = 0.180
 # The record the shader reads from the last blank cells of the bar, left to
-# right: highlight colors (see color_record), current highlight left/right,
-# target left/right, grid left edge, row height, cell width (all in pixels).
+# right:
+# - the title colors of the inactive tabs, then the inactive index, active
+#   title, active index, starting highlight, target highlight and the active
+#   tab's inactive title colors, each cell painted in that color;
+# - fade progress and the number of inactive title colors (control_value),
+#   current highlight left/right, target left/right, grid left edge, row
+#   height and cell width in pixels, each encoded by slide_marker_color.
 # The shader finds the record by scanning in from the right edge for the
-# cell-width cell, so nothing about the font size, display scale or margins is
-# hardcoded on either side.
+# cell-width cell, so nothing about the font size, display scale, margins or
+# colors is hardcoded on either side.
 RECORD_SIGNATURE = (2, 1, 2, 3, 2, 2, 1, 3)
+MAX_TITLE_COLORS = 15
+# The index color of a title template, as in {fmt.fg._9399b2}{index}.
+INDEX_COLOR = re.compile(r"\{fmt\.fg\._([0-9a-fA-F]{6})\}\s*\{index\}")
 
-# Per-tab colors, as (menu letter, name, sRGB). A colored tab shows its title
-# in the color while inactive and the color as its highlight while active.
-# The shader keeps the same colors in TAB_COLORS, in the same order, and the
-# record refers to them by position. At most 15 colors fit in the record.
+# Colors offered by the right-click menu, as (menu letter, name, sRGB). A
+# colored tab shows its title in the color while inactive and the color as its
+# highlight while active.
 TAB_COLORS = (
     ("r", "Red", 0xF38BA8),
     ("o", "Orange", 0xFAB387),
@@ -114,22 +122,10 @@ TAB_COLORS = (
 )
 
 
-def tab_color_index(tab: TabBarData) -> int | None:
-    """Return the tab's color as a position in TAB_COLORS counted from 1.
-
-    0 stands for the theme colors. None means per-tab colors the shader cannot
-    reproduce, such as an arbitrary `kitten @ set-tab-color`.
-    """
-    if tab.active_fg is not None or tab.inactive_bg is not None:
-        return None
-    if tab.active_bg != tab.inactive_fg:
-        return None
-    if tab.active_bg is None:
-        return 0
-    return next(
-        (i for i, (_, _, rgb) in enumerate(TAB_COLORS, 1) if rgb == tab.active_bg),
-        None,
-    )
+def index_color(template: str | None, title: int) -> int:
+    """Return the index color a title template sets, or the title color."""
+    match = INDEX_COLOR.search(template or "")
+    return int(match.group(1), 16) if match else title
 
 
 class TabSlide(NamedTuple):
@@ -138,10 +134,10 @@ class TabSlide(NamedTuple):
     source: tuple[int, int]
     target: tuple[int, int]
     started: float
-    # Colors of the highlight at the source and at the target, see
-    # tab_color_index. The highlight fades from one to the other.
-    source_color: int
-    color: int
+    # Highlight colors at the source and at the target as 0xRRGGBB. The
+    # highlight fades from one to the other while it slides.
+    source_highlight: int
+    highlight: int
 
     def remaining(self, now: float) -> float:
         """Return the eased share of the slide still to go, 0 at rest."""
@@ -155,10 +151,10 @@ class TabSlide(NamedTuple):
 
         return at(self.source[0], self.target[0]), at(self.source[1], self.target[1])
 
-    def color_record(self, now: float) -> int:
-        """Pack the target color, source color and fade progress in 13 bits."""
+    def control_value(self, now: float, title_colors: int) -> int:
+        """Pack the fade progress and the number of title colors."""
         progress = round((1 - self.remaining(now)) * 31)
-        return self.color | (self.source_color << 4) | (progress << 8)
+        return progress | (title_colors << 5)
 
 
 def slide_marker_color(value: int, signature: int) -> int:
@@ -194,11 +190,7 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
         ),
         None,
     )
-    color = None if active is None else tab_color_index(active)
-    # Colors of inactive tabs only matter while the highlight passes over
-    # them, so only the active tab's colors decide whether the shader can
-    # draw the bar.
-    if active is None or extent is None or color is None:
+    if active is None or extent is None:
         vars(self)["_tab_slide"] = None
         return changed
 
@@ -209,20 +201,30 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     )
     target = (g.left + extent.start * cell_width, g.left + extent.end * cell_width)
     layout_key = (viewport_width, cell_width, cell_height)
+    draw_data = self.draw_data
+    highlight = draw_data.tab_bg(active)
     now = time.monotonic()
     old = cast(TabSlide | None, getattr(self, "_tab_slide", None))
     if old is None or old.layout != layout_key:
-        slide = TabSlide(layout_key, active.tab_id, target, target, now, color, color)
+        slide = TabSlide(
+            layout_key, active.tab_id, target, target, now, highlight, highlight
+        )
     elif old.tab_id != active.tab_id:
         slide = TabSlide(
-            layout_key, active.tab_id, old.bounds(now), target, now, old.color, color
+            layout_key,
+            active.tab_id,
+            old.bounds(now),
+            target,
+            now,
+            old.highlight,
+            highlight,
         )
     else:
-        slide = old._replace(target=target, color=color)
+        slide = old._replace(target=target, highlight=highlight)
 
     animating = slide.source != slide.target and now - slide.started < SLIDE_SECONDS
     if not animating:
-        slide = slide._replace(source=target, source_color=color)
+        slide = slide._replace(source=target, source_highlight=highlight)
     vars(self)["_tab_slide"] = slide
 
     # Publish the bounds even when the highlight is at rest, so the shader
@@ -230,28 +232,55 @@ def update_horizontal(self: TabBar, data: Sequence[TabBarData]) -> bool:
     # edges from pixels (tall glyphs such as '/' reach the edge scanline).
     # The record must end in the last column, where the shader looks for it.
     # A crowded bar leaves no room: kitty's square highlight is shown then.
-    line = screen.line(0)
-    after_tabs = max(item.x.end for item in self.tab_extents)
-    slot = screen.columns - len(RECORD_SIGNATURE)
+    # The colors are the ones kitty drew the tabs in, per-tab colors set from
+    # the menu or with `kitten @ set-tab-color` included. The shader recovers
+    # the text under the moving highlight by matching pixels against them.
+    titles = list(
+        dict.fromkeys(draw_data.tab_fg(tab) for tab in data if not tab.is_active)
+    )
+    active_title = draw_data.tab_fg(active)
+    inactive_title = (
+        int(draw_data.inactive_fg) if active.inactive_fg is None else active.inactive_fg
+    )
+    colors = (
+        *titles,
+        index_color(draw_data.title_template, int(draw_data.inactive_fg)),
+        active_title,
+        index_color(
+            draw_data.active_title_template or draw_data.title_template, active_title
+        ),
+        slide.source_highlight,
+        highlight,
+        inactive_title,
+    )
     values = (
-        slide.color_record(now),
+        slide.control_value(now, len(titles)),
         *slide.bounds(now),
         *target,
         g.left,
         cell_height,
         cell_width,
     )
+    line = screen.line(0)
+    after_tabs = max(item.x.end for item in self.tab_extents)
+    slot = screen.columns - len(colors) - len(values)
     if (
         slot <= after_tabs
+        or len(titles) > MAX_TITLE_COLORS
         or not all(line[x] in (" ", "\x00") for x in range(slot, screen.columns))
         or any(value < 0 or value >= 8192 for value in values)
     ):
-        vars(self)["_tab_slide"] = slide._replace(source=target, source_color=color)
+        vars(self)["_tab_slide"] = slide._replace(
+            source=target, source_highlight=highlight
+        )
         return changed
 
     cursor = screen.cursor
     previous_x, previous_bg = cursor.x, cursor.bg
     cursor.x = slot
+    for color in colors:
+        cursor.bg = as_rgb(color)
+        screen.draw(" ")
     for value, signature in zip(values, RECORD_SIGNATURE):
         cursor.bg = slide_marker_color(value, signature)
         screen.draw(" ")
