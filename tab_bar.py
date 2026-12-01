@@ -3,6 +3,7 @@
 import re
 import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import NamedTuple, cast
 
 from kitty.fast_data_types import (
@@ -107,19 +108,44 @@ MAX_TITLE_COLORS = 15
 # The index color of a title template, as in {fmt.fg._9399b2}{index}.
 INDEX_COLOR = re.compile(r"\{fmt\.fg\._([0-9a-fA-F]{6})\}\s*\{index\}")
 
-# Colors offered by the right-click menu, as (menu letter, name, sRGB). A
+# The editor color theme the right-click menu takes its colors from: any text
+# file of name = "#RRGGBB" pairs, such as a Neovim Lua palette. It is read each
+# time the menu opens.
+EDITOR_THEME = "~/.config/nvim/lua/config/theme_colors.lua"
+THEME_COLOR = re.compile(r"\b(\w+)[\"']?\s*[=:]\s*[\"']#([0-9a-fA-F]{6})[\"']")
+# Colors offered by the menu, as (menu letter, label, name in the editor
+# theme, kitty color table index to use when the theme lacks the name). Orange
+# and pink have no counterpart among the ANSI colors and are left out then. A
 # colored tab shows its title in the color while inactive and the color as its
 # highlight while active.
 TAB_COLORS = (
-    ("r", "Red", 0xF38BA8),
-    ("o", "Orange", 0xFAB387),
-    ("y", "Yellow", 0xF9E2AF),
-    ("g", "Green", 0xA6E3A1),
-    ("c", "Cyan", 0x89DCEB),
-    ("b", "Blue", 0x89B4FA),
-    ("p", "Purple", 0xB4BEFE),
-    ("k", "Pink", 0xF5C2E7),
+    ("r", "Red", "red", 1),
+    ("o", "Orange", "orange", None),
+    ("y", "Yellow", "yellow", 3),
+    ("g", "Green", "green", 2),
+    ("c", "Cyan", "cyan", 6),
+    ("b", "Blue", "blue", 4),
+    ("p", "Purple", "purple", 5),
+    ("k", "Pink", "pink", None),
 )
+
+
+def menu_colors() -> list[tuple[str, str, int]]:
+    """Return (menu letter, label, 0xRRGGBB) for each color the menu offers."""
+    try:
+        text = Path(EDITOR_THEME).expanduser().read_text()
+    except (OSError, UnicodeDecodeError):
+        text = ""
+    theme: dict[str, int] = {}
+    for name, rgb in cast(list[tuple[str, str]], THEME_COLOR.findall(text)):
+        _ = theme.setdefault(name.lower(), int(rgb, 16))
+    table = get_options().color_table
+    colors: list[tuple[str, str, int]] = []
+    for letter, label, name, ansi in TAB_COLORS:
+        rgb = theme.get(name, None if ansi is None else table[ansi])
+        if rgb is not None:
+            colors.append((letter, label, rgb))
+    return colors
 
 
 def index_color(template: str | None, title: int) -> int:
@@ -319,28 +345,29 @@ vars(draw_tab)["_color_menu"] = True
 
 
 def choose_tab_color(tab: Tab, window: Window | None) -> Window | None:
-    """Ask for one of TAB_COLORS in an overlay over window and give it to tab.
+    """Ask for a menu color in an overlay over window and give it to tab.
 
     Return the overlay window.
     """
     tab_id = tab.id
+    colors = menu_colors()
     current = next(
         (
             letter
-            for letter, _, rgb in TAB_COLORS
+            for letter, _, rgb in colors
             if rgb == tab.active_bg == tab.inactive_fg
         ),
         "d",
     )
     theme = get_options().active_tab_background.as_sharp
-    choices = [f"{letter};#{rgb:06x}:{name}" for letter, name, rgb in TAB_COLORS]
+    choices = [f"{letter};#{rgb:06x}:{label}" for letter, label, rgb in colors]
     choices.append(f"d;{theme}:Default")
 
     def apply(choice: str) -> None:
         tab = get_boss().tab_for_id(tab_id)
         if not choice or tab is None:  # Escape, or the tab was closed meanwhile
             return
-        rgb = next((rgb for letter, _, rgb in TAB_COLORS if letter == choice), None)
+        rgb = next((rgb for letter, _, rgb in colors if letter == choice), None)
         tab.active_bg = tab.inactive_fg = rgb
         tab.active_fg = tab.inactive_bg = None
         tab.mark_tab_bar_dirty()
